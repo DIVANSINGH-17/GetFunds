@@ -372,3 +372,133 @@ export const searchCreators = async (queryInput) => {
   );
 };
 
+export const updateProfile = async (formData) => {
+  try {
+    const user = await requireCurrentUser();
+    const usernameResult = validateUsername(formData.get("username"));
+    const profilepicResult = validateOptionalUrl(
+      formData.get("profilepic"),
+      "Profile picture",
+    );
+    const coverpicResult = validateOptionalUrl(
+      formData.get("coverpic"),
+      "Cover picture",
+    );
+    const websiteResult = validateOptionalUrl(
+      formData.get("website"),
+      "Website",
+    );
+    const name = String(formData.get("name") || "").trim();
+    const bio = String(formData.get("bio") || "").trim();
+    const fundingGoal = Number(formData.get("fundingGoal"));
+
+    if (!usernameResult.ok) {
+      return usernameResult;
+    }
+
+    if (!profilepicResult.ok) {
+      return profilepicResult;
+    }
+
+    if (!coverpicResult.ok) {
+      return coverpicResult;
+    }
+
+    if (!websiteResult.ok) {
+      return websiteResult;
+    }
+
+    if (bio.length > 300) {
+      return {
+        ok: false,
+        error: "Bio must contain at most 300 characters.",
+      };
+    }
+
+    if (name.length > 80) {
+      return {
+        ok: false,
+        error: "Display name must contain at most 80 characters.",
+      };
+    }
+
+    if (
+      !Number.isInteger(fundingGoal) ||
+      fundingGoal < 100 ||
+      fundingGoal > 10000000
+    ) {
+      return {
+        ok: false,
+        error: "Funding goal must be a whole number between ₹100 and ₹1,00,00,000.",
+      };
+    }
+
+    const username = usernameResult.value;
+    const oldUsername = user.username;
+
+    if (username !== oldUsername) {
+      const existingUser = await User.exists({
+        username,
+        _id: { $ne: user._id },
+      });
+
+      if (existingUser) {
+        return {
+          ok: false,
+          error: "That username is already in use.",
+        };
+      }
+    }
+
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $set: {
+          name,
+          username,
+          profilepic: profilepicResult.value,
+          coverpic: coverpicResult.value,
+          bio,
+          website: websiteResult.value,
+          fundingGoal,
+        },
+      },
+      { runValidators: true },
+    );
+
+    if (username !== oldUsername) {
+      await Payment.updateMany(
+        {
+          $or: [
+            { creatorId: user._id },
+            { to_user: oldUsername },
+          ],
+        },
+        { $set: { to_user: username } },
+      );
+
+      revalidatePath(`/${oldUsername}`);
+    }
+
+    revalidatePath(`/${username}`);
+    revalidatePath("/dashboard");
+
+    return {
+      ok: true,
+      username,
+      message: "Profile updated successfully.",
+    };
+  } catch (error) {
+    if (error?.code === 11000) {
+      return {
+        ok: false,
+        error: "That email or username is already in use.",
+      };
+    }
+
+    return {
+      ok: false,
+      error: error.message || "Could not update the profile.",
+    };
+  }
+};
